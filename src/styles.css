@@ -427,8 +427,8 @@ textarea:focus-visible {
 .touch-bar {
   display: flex;
   align-items: center;
-  gap: 0.7rem;
-  width: min(640px, 100%);
+  gap: 0.5rem;
+  width: min(680px, 100%);
   align-self: center;
   pointer-events: auto;
 }
@@ -439,14 +439,14 @@ textarea:focus-visible {
 
 .touch-bar.top-player {
   transform: rotate(180deg);
-  margin-top: 0.35rem;
+  margin-top: 0.22rem;
 }
 
 .slide-pad {
   flex: 1;
   position: relative;
-  height: 62px;
-  border-radius: 18px;
+  height: 52px;
+  border-radius: 16px;
   background: rgba(10, 28, 36, 0.72);
   border: 1.5px solid rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(8px);
@@ -455,42 +455,90 @@ textarea:focus-visible {
   justify-content: center;
   color: rgba(255, 255, 255, 0.65);
   font-weight: 800;
-  font-size: 0.8rem;
+  font-size: 0.74rem;
   letter-spacing: 0.08em;
   touch-action: none;
   overflow: hidden;
 }
 
+.slide-pad::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 50%;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.16);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .slide-pad.blue {
-  border-color: rgba(33, 133, 255, 0.55);
+  border-color: rgba(33, 133, 255, 0.58);
 }
 
 .slide-pad.red {
-  border-color: rgba(242, 87, 75, 0.55);
+  border-color: rgba(242, 87, 75, 0.58);
 }
 
 .slide-thumb {
   position: absolute;
-  top: 7px;
-  bottom: 7px;
-  width: 68px;
-  border-radius: 13px;
+  top: 6px;
+  bottom: 6px;
+  width: 64px;
+  border-radius: 11px;
   left: 50%;
   transform: translateX(-50%);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.08));
-  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.09));
+  border: 1px solid rgba(255, 255, 255, 0.55);
   pointer-events: none;
 }
 
-.kick-btn {
-  min-width: 108px;
-  height: 62px;
-  border-radius: 18px;
-  font-size: 0.98rem;
+.kick-btn,
+.rev-btn {
+  position: relative;
+  overflow: hidden;
+  height: 52px;
+  border-radius: 16px;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   touch-action: none;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.kick-btn {
+  min-width: 96px;
+  font-size: 0.9rem;
+}
+
+.rev-btn {
+  min-width: 66px;
+  padding: 0 0.65rem;
+  font-size: 0.78rem;
+  background: rgba(16, 40, 49, 0.88);
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+  color: #e6f7f2;
+}
+
+.rev-btn:active {
+  transform: scale(0.94);
+  background: rgba(40, 216, 161, 0.32);
+}
+
+.kick-charge-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  background: linear-gradient(0deg, rgba(255, 232, 102, 0.92), rgba(56, 232, 255, 0.75));
+  pointer-events: none;
+  transition: height 0.04s linear;
+}
+
+.kick-btn span {
+  position: relative;
+  z-index: 1;
 }
 
 .kick-btn.blue {
@@ -505,8 +553,8 @@ textarea:focus-visible {
 
 .kick-btn:active,
 .kick-btn.charging {
-  transform: scale(0.94);
-  filter: brightness(1.18);
+  transform: scale(0.95);
+  filter: brightness(1.12);
 }
 
 .key-hint {

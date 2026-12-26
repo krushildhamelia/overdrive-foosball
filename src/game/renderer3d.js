@@ -725,20 +725,20 @@ export class FoosballRenderer3D {
       this.cameraPosTarget.set(Math.sin(a) * 16, 15.5, Math.cos(a) * 18);
       this.cameraLookTarget.set(0, 0.4, 0);
     } else if (this.cameraPreset === 'topdown' || (sim.mode === 'local2p' && portrait)) {
-      const distY = portrait ? 38.5 : 34.5;
-      this.cameraPosTarget.set(0, distY, portrait ? 0.6 : 0.9);
+      const distY = portrait ? 41.0 : 37.0;
+      this.cameraPosTarget.set(0, distY, portrait ? 0.4 : 0.6);
       this.cameraLookTarget.set(0, 0, 0);
     } else if (this.cameraPreset === 'side') {
-      this.cameraPosTarget.set(portrait ? 26 : 21.5, 14.5, 0.5);
+      this.cameraPosTarget.set(portrait ? 27 : 22.5, 15.0, 0.5);
       this.cameraLookTarget.set(0, 0.2, 0);
     } else {
       // Broadcast 3D hero view (slight dynamic ball follow!)
       const b0 = sim.balls[0];
-      const followX = b0 ? b0.x * 0.22 : 0;
-      const distZ = portrait ? 24.5 : 19.2;
-      const distY = portrait ? 24.0 : 17.5;
+      const followX = b0 ? b0.x * 0.18 : 0;
+      const distZ = portrait ? 26.5 : 21.2;
+      const distY = portrait ? 25.5 : 19.2;
       this.cameraPosTarget.set(followX, distY, distZ);
-      this.cameraLookTarget.set(followX * 0.35, 0.2, -0.4);
+      this.cameraLookTarget.set(followX * 0.3, 0.2, -0.3);
     }
 
     const damp = Math.min(1, dt * 4.5);

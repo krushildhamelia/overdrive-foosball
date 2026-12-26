@@ -106,3 +106,77 @@ assert.equal(clientSim.score[1], sim3.score[1]);
 assert.equal(clientSim.score[2], sim3.score[2]);
 assert.equal(clientSim.balls.length, sim3.balls.length);
 console.log('PASS: LAN snapshot serialization & client sync verified');
+
+// 7. Directional kick sign invariants (Right-Hand Rule around +X matching Three.js!)
+// Blue (team=1) attacks -Z => +rotation.x swings hanging boot (0,-L,0) toward -Z.
+// Red  (team=2) attacks +Z => -rotation.x swings hanging boot (0,-L,0) toward +Z.
+function testKick({ team, kickDir, expectAngleSign, expectBallVzSign, label }) {
+  const s = new FoosballSimulation({ mode: 'local2p', rng: makeSeededRng(7) });
+  s.phase = 'playing';
+  const rod = s.rods.find((r) => r.team === team && r.role === 'fwd');
+  assert.ok(rod, `Missing fwd rod for team ${team}`);
+  // Place ball right under striker center player
+  s.balls[0].x = rod.x + rod.offsets[1];
+  s.balls[0].z = rod.z;
+  s.balls[0].vx = 0;
+  s.balls[0].vz = 0;
+  s.balls[0].y = TABLE.ballRadius;
+
+  s.triggerKick(team, 0.85, kickDir);
+  // Step 4 frames (~66ms) into peak strike
+  for (let i = 0; i < 4; i++) s.step(TABLE.fixedDt);
+
+  assert.ok(
+    Math.sign(rod.angle) === expectAngleSign,
+    `${label}: expected rod.angle sign ${expectAngleSign}, got ${rod.angle.toFixed(3)}`
+  );
+  assert.ok(
+    Math.sign(s.balls[0].vz) === expectBallVzSign && Math.abs(s.balls[0].vz) > 10,
+    `${label}: expected ball.vz sign ${expectBallVzSign} and |vz|>10, got ${s.balls[0].vz.toFixed(2)}`
+  );
+
+  // After swing completes (~0.35s), rod should smoothly return close to neutral vertical (0 rad)
+  for (let i = 0; i < 25; i++) s.step(TABLE.fixedDt);
+  assert.ok(Math.abs(rod.angle) < 0.15, `${label}: rod must return to neutral after kick, got ${rod.angle.toFixed(3)}`);
+}
+
+testKick({ team: 1, kickDir: 1, expectAngleSign: 1, expectBallVzSign: -1, label: 'Blue Forward Kick (-Z)' });
+testKick({ team: 1, kickDir: -1, expectAngleSign: -1, expectBallVzSign: 1, label: 'Blue Back Kick (+Z)' });
+testKick({ team: 2, kickDir: 1, expectAngleSign: -1, expectBallVzSign: 1, label: 'Red Forward Kick (+Z)' });
+testKick({ team: 2, kickDir: -1, expectAngleSign: 1, expectBallVzSign: -1, label: 'Red Back Kick (-Z)' });
+console.log('PASS: Both teams kick cleanly in BOTH directions matching 3D Three.js right-hand rule');
+
+// 8. Hold-to-charge produces stronger kick than quick tap
+function measureReleaseSpeed(holdFrames) {
+  const s = new FoosballSimulation({ mode: 'local2p', rng: makeSeededRng(11) });
+  s.phase = 'playing';
+  const rod = s.rods.find((r) => r.team === 1 && r.role === 'fwd');
+  s.balls[0].x = rod.x + rod.offsets[1];
+  s.balls[0].z = rod.z;
+  s.balls[0].vx = 0;
+  s.balls[0].vz = 0;
+  s.setPlayerInput(1, { slide: 0, kickPressed: true });
+  for (let i = 0; i < holdFrames; i++) {
+    s.balls[0].x = rod.x + rod.offsets[1];
+    s.balls[0].z = rod.z;
+    s.balls[0].vx = 0;
+    s.balls[0].vz = 0;
+    s.step(TABLE.fixedDt);
+  }
+  // Verify Blue windup pulls feet back (negative rotation.x) before snap
+  if (holdFrames >= 10) {
+    assert.ok(rod.angle < -0.1, `Blue windup must pull feet backward (negative angle), got ${rod.angle.toFixed(3)}`);
+  }
+  s.setPlayerInput(1, { slide: 0, kickPressed: false });
+  for (let i = 0; i < 3; i++) s.step(TABLE.fixedDt);
+  return Math.abs(s.balls[0].vz);
+}
+
+const tapSpd = measureReleaseSpeed(3);
+const chargeSpd = measureReleaseSpeed(28);
+assert.ok(
+  chargeSpd > tapSpd + 3.0,
+  `Charged kick (${chargeSpd.toFixed(1)}) must be noticeably faster than tap (${tapSpd.toFixed(1)})`
+);
+console.log(`PASS: Hold-to-charge shot (${chargeSpd.toFixed(1)}) > quick tap (${tapSpd.toFixed(1)})`);
+

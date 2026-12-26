@@ -106,6 +106,10 @@ const net = new WifiMultiplayer({
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'guest_input' && localRole === 'lan_host') {
       sim.setPlayerInput(2, { slide: msg.slide, kickPressed: msg.kick });
+    } else if (msg.type === 'guest_back_kick' && localRole === 'lan_host') {
+      sim.triggerKick(2, msg.power || 0.72, -1);
+    } else if (msg.type === 'guest_fwd_kick' && localRole === 'lan_host') {
+      sim.triggerKick(2, msg.power || 0.72, 1);
     } else if (msg.type === 'snapshot' && localRole === 'lan_guest') {
       sim.applySnapshot(msg.snap, 0.65);
       updateHud();
@@ -149,8 +153,9 @@ uiLayer.innerHTML = `
 
   <div class="twist-banner" id="twist-banner" hidden></div>
   <div class="touch-bar top-player" id="touch-p2" hidden>
-    <div class="slide-pad red" data-team="2"><span>SLIDE RED RODS</span><div class="slide-thumb"></div></div>
-    <button type="button" class="kick-btn red" data-kick="2">KICK</button>
+    <div class="slide-pad red" data-team="2"><span>DRAG TO SLIDE</span><div class="slide-thumb"></div></div>
+    <button type="button" class="rev-btn" data-rev="2" aria-label="Red Back Kick">▼ BACK</button>
+    <button type="button" class="kick-btn red" data-kick="2" aria-label="Red Forward Kick"><div class="kick-charge-fill" id="charge-2"></div><span>▲ KICK</span></button>
   </div>
 
   <div class="menu-overlay" id="menu-overlay">
@@ -170,7 +175,7 @@ uiLayer.innerHTML = `
     </div>
   </div>
 
-  <div style="position:relative;z-index:20;display:flex;flex-direction:column;gap:0.35rem;margin-top:auto;pointer-events:none;">
+  <div style="position:relative;z-index:20;display:flex;flex-direction:column;gap:0.3rem;margin-top:auto;pointer-events:none;">
     <div class="pill-group" style="justify-content:space-between;align-items:center;pointer-events:auto;" id="match-footer-pills" hidden>
       <div class="effect-strip" id="effects-p1"></div>
       <div class="emote-row" id="emote-bar"></div>
@@ -178,11 +183,12 @@ uiLayer.innerHTML = `
     </div>
 
     <div class="touch-bar bottom-player" id="touch-p1" hidden>
-      <div class="slide-pad blue" data-team="1"><span>SLIDE BLUE RODS</span><div class="slide-thumb"></div></div>
-      <button type="button" class="kick-btn blue" data-kick="1">KICK</button>
+      <div class="slide-pad blue" data-team="1"><span>DRAG TO SLIDE</span><div class="slide-thumb"></div></div>
+      <button type="button" class="rev-btn" data-rev="1" aria-label="Blue Back Kick">▼ BACK</button>
+      <button type="button" class="kick-btn blue" data-kick="1" aria-label="Blue Forward Kick"><div class="kick-charge-fill" id="charge-1"></div><span>▲ KICK</span></button>
     </div>
 
-    <div class="key-hint" id="key-hint" hidden>P1: A / D Move · Space / W Kick (Hold to Charge)</div>
+    <div class="key-hint" id="key-hint" hidden>Drag pitch to slide · Flick up/down to kick · A/D · Space/W (Fwd) · S (Back)</div>
   </div>
 
   <div class="center-toast" id="center-toast" hidden></div>
@@ -427,8 +433,8 @@ function setPlayingChrome(active) {
   touchP2.classList.toggle('top-player', localRole === 'local2p');
   keyHint.textContent =
     localRole === 'local2p'
-      ? 'P1 (Blue): A/D + Space · P2 (Red): ←/→ + Enter'
-      : 'Move: A/D or ←/→ · Kick/Charge: Space / W / ↑';
+      ? 'P1 (Blue): A/D · W/Space (Fwd) · S (Back)  |  P2 (Red): ←/→ · ↑/Enter (Fwd) · ↓ (Back)'
+      : 'Drag pitch or A/D to slide · Flick ↑/↓ · Space/W (Fwd Kick) · S/↓ (Back Kick)';
 }
 
 function startSoloMatch() {
@@ -872,41 +878,68 @@ document.querySelectorAll('.diff-chip[data-diff]').forEach((chip) => {
   });
 });
 
-// ---------- Simultaneous Multi-Touch Pointer Tracking ----------
+// ---------- Simultaneous Multi-Touch Controls + Direct On-Canvas Drag & Flick ----------
 const slideState = { 1: 0, 2: 0 };
 const kickHeld = { 1: false, 2: false };
+const chargeFillEls = {
+  1: document.getElementById('charge-1'),
+  2: document.getElementById('charge-2'),
+};
+const slideThumbs = {
+  1: touchP1.querySelector('.slide-thumb'),
+  2: touchP2.querySelector('.slide-thumb'),
+};
+
+function syncSlideThumb(team) {
+  const thumb = slideThumbs[team];
+  if (!thumb) return;
+  const pct = (slideState[team] * 0.42 + 0.5) * 100;
+  thumb.style.left = `${pct}%`;
+}
+
+function setSlideValue(team, nextVal) {
+  slideState[team] = Math.max(-1, Math.min(1, nextVal));
+  syncSlideThumb(team);
+  if (localRole === 'lan_guest' && team === 2) {
+    // Streamed on network tick
+    return;
+  }
+  sim.setPlayerInput(team, { slide: slideState[team], kickPressed: kickHeld[team] });
+}
+
+function fireDirectionalKick(team, dir = 1, power = 0.72) {
+  if (localRole === 'lan_guest' && team === 2) {
+    net.send({ type: dir < 0 ? 'guest_back_kick' : 'guest_fwd_kick', power });
+    return;
+  }
+  sim.triggerKick(team, power, dir);
+}
 
 function wireTouchBar(barEl, team) {
   const pad = barEl.querySelector('.slide-pad');
-  const thumb = barEl.querySelector('.slide-thumb');
   const kickBtn = barEl.querySelector('.kick-btn');
+  const revBtn = barEl.querySelector('.rev-btn');
   const isRotatedTop = barEl.classList.contains('top-player');
+
   let activePointer = null;
+  let lastClientX = 0;
 
-  const updateSlideFromClientX = (clientX) => {
-    const rect = pad.getBoundingClientRect();
-    const raw = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    const clamped = Math.max(-1, Math.min(1, raw));
-    // Invert slide axis for rotated top player so finger left always aligns visually
-    const oriented = isRotatedTop ? -clamped : clamped;
-    slideState[team] = oriented;
-    thumb.style.left = `${(oriented * 0.42 + 0.5) * 100}%`;
-    if (localRole === 'lan_guest' && team === 2) {
-      // Sent in network tick
-    } else {
-      sim.setPlayerInput(team, { slide: oriented, kickPressed: kickHeld[team] });
-    }
-  };
-
+  // Smooth RELATIVE dragging — rods never snap/teleport when your finger lands!
   pad.addEventListener('pointerdown', (e) => {
     sfx.unlock();
     activePointer = e.pointerId;
+    lastClientX = e.clientX;
     pad.setPointerCapture(e.pointerId);
-    updateSlideFromClientX(e.clientX);
   });
   pad.addEventListener('pointermove', (e) => {
     if (e.pointerId !== activePointer) return;
-    updateSlideFromClientX(e.clientX);
+    const rect = pad.getBoundingClientRect();
+    const dx = e.clientX - lastClientX;
+    lastClientX = e.clientX;
+    // Slight gain boost (1.6x) lets full rod travel happen comfortably with one thumb
+    const normDelta = (dx / Math.max(120, rect.width)) * 2.0 * 1.35;
+    const oriented = isRotatedTop ? -normDelta : normDelta;
+    setSlideValue(team, slideState[team] + oriented);
   });
   const endSlide = (e) => {
     if (e.pointerId !== activePointer) return;
@@ -915,37 +948,126 @@ function wireTouchBar(barEl, team) {
   pad.addEventListener('pointerup', endSlide);
   pad.addEventListener('pointercancel', endSlide);
 
+  // Dedicated BACK-KICK button (reverse/clear toward own side)
+  revBtn.addEventListener('pointerdown', (e) => {
+    sfx.unlock();
+    e.preventDefault();
+    fireDirectionalKick(team, -1, 0.72);
+  });
+
+  // Hold-to-charge, snap-on-release FORWARD KICK button
+  let kickPointer = null;
   kickBtn.addEventListener('pointerdown', (e) => {
     sfx.unlock();
     e.preventDefault();
+    kickPointer = e.pointerId;
+    kickBtn.setPointerCapture(e.pointerId);
     kickHeld[team] = true;
     kickBtn.classList.add('charging');
     if (localRole !== 'lan_guest') {
       sim.setPlayerInput(team, { slide: slideState[team], kickPressed: true });
     }
   });
-  const endKick = () => {
+  const endKick = (e) => {
+    if (kickPointer !== null && e.pointerId !== undefined && e.pointerId !== kickPointer) return;
+    kickPointer = null;
+    if (!kickHeld[team]) return;
     kickHeld[team] = false;
     kickBtn.classList.remove('charging');
     if (localRole !== 'lan_guest') {
       sim.setPlayerInput(team, { slide: slideState[team], kickPressed: false });
+    } else if (team === 2) {
+      fireDirectionalKick(2, 1, 0.72);
     }
   };
   kickBtn.addEventListener('pointerup', endKick);
   kickBtn.addEventListener('pointercancel', endKick);
-  kickBtn.addEventListener('pointerleave', endKick);
 }
 
 wireTouchBar(touchP1, 1);
 wireTouchBar(touchP2, 2);
 
-// ---------- Keyboard Controls (Simultaneous P1 & P2) ----------
+// Direct On-Canvas Touch / Mouse Drag & Flick Gestures (feels effortless on iPad, phone, & mouse!)
+const canvasPointers = new Map(); // pointerId -> { team, startX, startY, lastX, startTime, kicked, maxMove }
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (sim.phase === 'menu' || sim.phase === 'gameover' || paused) return;
+  sfx.unlock();
+  const rect = canvas.getBoundingClientRect();
+  const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+  let team = 1;
+  if (localRole === 'lan_guest') {
+    team = 2;
+  } else if (localRole === 'local2p' && relY < 0.5) {
+    team = 2;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  canvasPointers.set(e.pointerId, {
+    team,
+    startX: e.clientX,
+    startY: e.clientY,
+    lastX: e.clientX,
+    startTime: performance.now(),
+    kicked: false,
+    maxMove: 0,
+  });
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const ptr = canvasPointers.get(e.pointerId);
+  if (!ptr || sim.phase === 'menu' || paused) return;
+  const dx = e.clientX - ptr.lastX;
+  ptr.lastX = e.clientX;
+  const totalDx = e.clientX - ptr.startX;
+  const totalDy = e.clientY - ptr.startY;
+  ptr.maxMove = Math.max(ptr.maxMove, Math.hypot(totalDx, totalDy));
+
+  // Smooth 1:1 horizontal drag across the 3D table
+  const normW = Math.min(360, canvas.clientWidth * 0.55);
+  const deltaSlide = (dx / Math.max(120, normW)) * 2.0;
+  setSlideValue(ptr.team, slideState[ptr.team] + deltaSlide);
+
+  // Flick UP or DOWN to fire crisp directional kicks!
+  if (!ptr.kicked && Math.abs(totalDy) > 36 && Math.abs(totalDy) > Math.abs(totalDx) * 0.8) {
+    const power = Math.max(0.5, Math.min(1.0, Math.abs(totalDy) / 95));
+    // For Blue (bottom): flick UP (-dy) = forward kick (+1), flick DOWN (+dy) = back kick (-1).
+    // For Red in 2P (top): flick DOWN (+dy) = forward kick (+1 toward Blue), flick UP (-dy) = back kick (-1).
+    const isTopRed2P = localRole === 'local2p' && ptr.team === 2;
+    const kickDir = isTopRed2P ? (totalDy > 0 ? 1 : -1) : (totalDy < 0 ? 1 : -1);
+    fireDirectionalKick(ptr.team, kickDir, power);
+    ptr.kicked = true;
+  }
+});
+
+const endCanvasPointer = (e) => {
+  const ptr = canvasPointers.get(e.pointerId);
+  if (!ptr) return;
+  canvasPointers.delete(e.pointerId);
+  const elapsed = performance.now() - ptr.startTime;
+  // Quick crisp tap anywhere on your half fires a forward snap kick!
+  if (!ptr.kicked && ptr.maxMove < 14 && elapsed < 260 && sim.phase === 'playing') {
+    fireDirectionalKick(ptr.team, 1, 0.65);
+  }
+};
+canvas.addEventListener('pointerup', endCanvasPointer);
+canvas.addEventListener('pointercancel', endCanvasPointer);
+
+// ---------- Keyboard Controls (Simultaneous Two-Way P1 & P2) ----------
 const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   sfx.unlock();
-  if (e.code === 'Space' || e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'ArrowUp') {
+  if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
     e.preventDefault();
+  }
+  if (!keys.has(e.code)) {
+    // One-shot back-kick on keydown of S / ArrowDown
+    if (e.code === 'KeyS') {
+      fireDirectionalKick(localRole === 'lan_guest' ? 2 : 1, -1, 0.72);
+    } else if (e.code === 'ArrowDown') {
+      if (localRole === 'local2p') fireDirectionalKick(2, -1, 0.72);
+      else fireDirectionalKick(localRole === 'lan_guest' ? 2 : 1, -1, 0.72);
+    }
   }
   keys.add(e.code);
   if (e.code === 'Escape' && sim.phase !== 'menu' && sim.phase !== 'gameover' && !dialog.open) {
@@ -955,8 +1077,8 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
 function applyKeyboardInputs(dt) {
-  const speed = 2.6;
-  // Team 1 (Blue): A/D + W/Space (and Arrow keys when solo or LAN host)
+  const speed = 2.85;
+  // Team 1 (Blue): A/D + W/Space (fwd hold-to-charge), S (back-kick)
   const p1Left = keys.has('KeyA') || (localRole !== 'local2p' && localRole !== 'lan_guest' && keys.has('ArrowLeft'));
   const p1Right = keys.has('KeyD') || (localRole !== 'local2p' && localRole !== 'lan_guest' && keys.has('ArrowRight'));
   const p1Kick = keys.has('Space') || keys.has('KeyW') || (localRole !== 'local2p' && localRole !== 'lan_guest' && keys.has('ArrowUp'));
@@ -964,17 +1086,24 @@ function applyKeyboardInputs(dt) {
   if (localRole !== 'lan_guest') {
     if (p1Left) slideState[1] = Math.max(-1, slideState[1] - speed * dt);
     if (p1Right) slideState[1] = Math.min(1, slideState[1] + speed * dt);
+    if (p1Left || p1Right) syncSlideThumb(1);
     sim.setPlayerInput(1, { slide: slideState[1], kickPressed: p1Kick || kickHeld[1] });
   }
 
-  // Team 2 (Red): Arrow keys + Enter in Same Device 2P, or A/D/Arrows when LAN guest
+  // Team 2 (Red): Arrow keys + Enter/Up (fwd), Down (back-kick) in Same Device 2P
   if (localRole === 'local2p') {
-    if (keys.has('ArrowLeft')) slideState[2] = Math.max(-1, slideState[2] - speed * dt);
-    if (keys.has('ArrowRight')) slideState[2] = Math.min(1, slideState[2] + speed * dt);
+    const p2Left = keys.has('ArrowLeft');
+    const p2Right = keys.has('ArrowRight');
+    if (p2Left) slideState[2] = Math.max(-1, slideState[2] - speed * dt);
+    if (p2Right) slideState[2] = Math.min(1, slideState[2] + speed * dt);
+    if (p2Left || p2Right) syncSlideThumb(2);
     sim.setPlayerInput(2, { slide: slideState[2], kickPressed: keys.has('Enter') || keys.has('ArrowUp') || kickHeld[2] });
   } else if (localRole === 'lan_guest') {
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) slideState[2] = Math.max(-1, slideState[2] - speed * dt);
-    if (keys.has('KeyD') || keys.has('ArrowRight')) slideState[2] = Math.min(1, slideState[2] + speed * dt);
+    const gLeft = keys.has('KeyA') || keys.has('ArrowLeft');
+    const gRight = keys.has('KeyD') || keys.has('ArrowRight');
+    if (gLeft) slideState[2] = Math.max(-1, slideState[2] - speed * dt);
+    if (gRight) slideState[2] = Math.min(1, slideState[2] + speed * dt);
+    if (gLeft || gRight) syncSlideThumb(2);
   }
 }
 
@@ -1005,6 +1134,14 @@ function updateHud() {
     twistBanner.textContent = `${sim.activeTwist.icon} ${sim.activeTwist.label} · ${Math.ceil(sim.activeTwist.timeLeft)}s`;
   } else {
     twistBanner.hidden = true;
+  }
+
+  // Live charge meter fill inside Kick buttons
+  for (const t of [1, 2]) {
+    if (chargeFillEls[t]) {
+      const pct = Math.round((sim.inputs[t]?.charge || 0) * 100);
+      chargeFillEls[t].style.height = `${pct}%`;
+    }
   }
 
   renderTeamEffects(effectsP1, sim.effects[1]);

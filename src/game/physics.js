@@ -25,17 +25,20 @@ export class FoosballSimulation {
       x: 0,
       targetX: 0,
       vx: 0,
-      angle: 0, // rotation around X axis (rad); +kick tilts forward
+      angle: 0, // Right-hand rule around +X: +angle swings feet (0,-L,0) toward -Z (Blue attack!)
       angVel: 0,
       kickTimer: 0,
+      kickDir: 0, // +1 forward (toward rival goal), -1 back-kick (toward own goal)
+      kickDuration: 0.24,
       charge: 0,
       frozenTimer: 0,
     }));
 
     this.inputs = {
-      1: { slide: 0, kickPressed: false, kickJustPressed: false, charge: 0, bias: 0 },
-      2: { slide: 0, kickPressed: false, kickJustPressed: false, charge: 0, bias: 0 },
+      1: { slide: 0, kickPressed: false, kickHeldTime: 0, charge: 0, backKickQueued: false, bias: 0 },
+      2: { slide: 0, kickPressed: false, kickHeldTime: 0, charge: 0, backKickQueued: false, bias: 0 },
     };
+    this.hitCooldowns = new Map(); // `${ballId}:${rodId}` -> remaining seconds
 
     this.resetMatch(false);
   }
@@ -65,6 +68,7 @@ export class FoosballSimulation {
     this.goalWidth = TABLE.goalWidth;
     this.targetGoalWidth = TABLE.goalWidth;
     this.balls = [];
+    this.hitCooldowns.clear();
     this.lastKickoffTeam = 2;
     this.stats = {
       shots: { 1: 0, 2: 0 },
@@ -79,6 +83,7 @@ export class FoosballSimulation {
       rod.angle = 0;
       rod.angVel = 0;
       rod.kickTimer = 0;
+      rod.kickDir = 0;
       rod.charge = 0;
       rod.frozenTimer = 0;
     }
@@ -102,28 +107,48 @@ export class FoosballSimulation {
       inp.bias = Math.max(-1, Math.min(1, bias));
     }
     const pressed = Boolean(kickPressed);
-    if (pressed && !inp.kickPressed) {
-      inp.kickJustPressed = true;
+    // True hold-to-charge, snap-on-release! Quick tap fires crisp quick kick.
+    if (!pressed && inp.kickPressed) {
+      const chargePower = inp.kickHeldTime < 0.14 ? 0.55 : Math.min(1.0, 0.45 + inp.charge * 0.55);
+      this.triggerKick(team, chargePower, 1);
+      inp.kickHeldTime = 0;
+      inp.charge = 0;
+    } else if (pressed && !inp.kickPressed) {
+      inp.kickHeldTime = 0;
     }
     inp.kickPressed = pressed;
   }
 
-  /** Direct crisp kick trigger (used by flick gesture / AI / quick tap). */
-  triggerKick(team, chargeOverride = null) {
+  /**
+   * Direct crisp kick trigger (supports BOTH directions: forward=+1 toward rival goal, back=-1 toward own goal).
+   * Right-hand rule around +X: a hanging foot (0, -L, 0) rotated by +angle swings toward -Z (Blue attack direction!).
+   */
+  triggerKick(team, chargeOverride = null, kickDir = 1) {
     const inp = this.inputs[team];
     if (!inp) return;
     const eff = this.effects[team];
     if (eff.freeze > 0) return;
 
-    const powerCharge = chargeOverride !== null ? Math.max(0.25, Math.min(1.0, chargeOverride)) : Math.max(0.38, inp.charge);
-    const dir = team === 1 ? -1 : 1; // Team 1 kicks toward -Z
+    const dirSign = kickDir < 0 ? -1 : 1; // +1 = forward toward opponent goal, -1 = reverse/back-heel kick
+    const powerCharge =
+      chargeOverride !== null
+        ? Math.max(0.28, Math.min(1.0, chargeOverride))
+        : Math.max(0.45, inp.charge);
+
+    // Three.js rotation.x sign so feet swing toward the intended goal:
+    // Team 1 (Blue) attacks -Z => +rotation.x swings feet toward -Z.
+    // Team 2 (Red)  attacks +Z => -rotation.x swings feet toward +Z.
+    const attackRotSign = team === 1 ? 1 : -1;
+    const rotSign = attackRotSign * dirSign;
     let kickedAny = false;
 
     for (const rod of this.rods) {
       if (rod.team !== team || rod.frozenTimer > 0) continue;
-      if (rod.kickTimer > 0.09) continue;
-      rod.kickTimer = 0.24;
-      rod.angVel = dir * (16.5 + 11.5 * powerCharge) * this.tuning.kickPowerMult;
+      if (rod.kickTimer > 0.16) continue;
+      rod.kickDuration = 0.28;
+      rod.kickTimer = rod.kickDuration;
+      rod.kickDir = dirSign;
+      rod.angVel = rotSign * (19.0 + 10.0 * powerCharge) * this.tuning.kickPowerMult;
       rod.charge = powerCharge;
       kickedAny = true;
     }
@@ -131,7 +156,7 @@ export class FoosballSimulation {
     if (kickedAny) {
       inp.charge = 0;
       this.stats.shots[team] += 1;
-      this.onEvent({ type: 'kick', team, power: powerCharge });
+      this.onEvent({ type: 'kick', team, power: powerCharge, dir: dirSign });
     }
   }
 
@@ -163,14 +188,14 @@ export class FoosballSimulation {
     const ball = this.balls[0];
     ball.x = 0;
     ball.z = 0;
-    ball.y = TABLE.ballRadius + 1.1;
+    ball.y = TABLE.ballRadius + 0.95;
     ball.vy = 0;
-    const angle = (this.rng() - 0.5) * 0.75;
-    const speed = 10.5 * this.tuning.speedMult;
+    const angle = (this.rng() - 0.5) * 0.65;
+    const speed = 7.6 * this.tuning.speedMult;
     const dirZ = servingTeam === 1 ? 1 : -1;
-    ball.vx = Math.sin(angle) * speed * 0.9;
-    ball.vz = Math.cos(angle) * speed * dirZ * 0.65;
-    ball.spin = (this.rng() - 0.5) * 5;
+    ball.vx = Math.sin(angle) * speed * 0.85;
+    ball.vz = Math.cos(angle) * speed * dirZ * 0.68;
+    ball.spin = (this.rng() - 0.5) * 3.0;
     ball.thunderArmed = false;
     ball.magnetTeam = 0;
     ball.lastTeam = 0;
@@ -427,16 +452,21 @@ export class FoosballSimulation {
     // Active play
     this.elapsed += clampedDt;
 
-    // Charge-and-release input handling
+    // Decrement per-(ball, rod) kick hit cooldowns
+    for (const [key, ttl] of this.hitCooldowns) {
+      const next = ttl - clampedDt;
+      if (next <= 0) this.hitCooldowns.delete(key);
+      else this.hitCooldowns.set(key, next);
+    }
+
+    // Charge-and-release input handling (tap fires quick kick; hold charges power shot & fires on release)
     for (const team of [1, 2]) {
       const inp = this.inputs[team];
-      if (inp.kickJustPressed) {
-        inp.kickJustPressed = false;
-        this.triggerKick(team, 0.55);
-      } else if (inp.kickPressed && this.effects[team].freeze <= 0) {
-        inp.charge = Math.min(1, inp.charge + clampedDt * 1.9);
+      if (inp.kickPressed && this.effects[team].freeze <= 0) {
+        inp.kickHeldTime += clampedDt;
+        inp.charge = Math.min(1, inp.kickHeldTime / 0.48);
       } else {
-        inp.charge = Math.max(0, inp.charge - clampedDt * 3.5);
+        inp.charge = Math.max(0, inp.charge - clampedDt * 4.5);
       }
     }
 
@@ -532,10 +562,9 @@ export class FoosballSimulation {
       }
 
       const inp = this.inputs[rod.team];
-      // Slight phase lag by role makes the linked rack feel tactile and alive
-      const roleBoost = rod.role === 'gk' ? 1.05 : rod.role === 'mid' ? 0.96 : 1.0;
-      const target = Math.max(-rod.maxSlide, Math.min(rod.maxSlide, inp.slide * rod.maxSlide * roleBoost));
-      const stiffness = rod.role === 'gk' ? 22 : 18;
+      // Tight, responsive rod sliding matching direct touch/drag feel
+      const target = Math.max(-rod.maxSlide, Math.min(rod.maxSlide, inp.slide * rod.maxSlide));
+      const stiffness = rod.role === 'gk' ? 30 : 26;
       const prevX = rod.x;
       rod.x += (target - rod.x) * Math.min(1, dt * stiffness);
       rod.x = Math.max(-rod.maxSlide, Math.min(rod.maxSlide, rod.x));
@@ -543,24 +572,33 @@ export class FoosballSimulation {
 
       if (rod.kickTimer > 0) {
         rod.kickTimer = Math.max(0, rod.kickTimer - dt);
-        rod.angle += rod.angVel * dt;
-        // Damped whip return
-        rod.angVel *= Math.pow(0.08, dt);
+        const progress = 1 - rod.kickTimer / Math.max(0.01, rod.kickDuration);
+        const attackRotSign = rod.team === 1 ? 1 : -1;
+        const swingSign = attackRotSign * (rod.kickDir || 1);
+        if (progress < 0.42) {
+          // Fast whip forward/back strike
+          const t = progress / 0.42;
+          rod.angle = swingSign * (1.32 + rod.charge * 0.28) * Math.sin(t * Math.PI * 0.5);
+        } else {
+          // Crisp damped return straight back to vertical 0°
+          const t = (progress - 0.42) / 0.58;
+          const peak = swingSign * (1.32 + rod.charge * 0.28);
+          rod.angle = peak * (1 - t) * (1 - t);
+        }
+        if (rod.kickTimer === 0) {
+          rod.kickDir = 0;
+          rod.angVel = 0;
+        }
       } else {
-        // Slight backswing anticipation while charging
-        const windup = inp.charge * (rod.team === 1 ? 0.65 : -0.65);
-        rod.angle += (windup - rod.angle) * Math.min(1, dt * 14);
+        // Right-hand-rule backswing anticipation while charging:
+        // Blue pulls feet toward +Z (negative rotation.x); Red pulls feet toward -Z (positive rotation.x).
+        const windup = inp.charge * (rod.team === 1 ? -0.62 : 0.62);
+        rod.angle += (windup - rod.angle) * Math.min(1, dt * 16);
         rod.angVel = 0;
       }
 
       // Keep angle visually bounded within realistic swing
-      if (rod.angle > 1.7) {
-        rod.angle = 1.7;
-        rod.angVel = Math.min(0, rod.angVel);
-      } else if (rod.angle < -1.7) {
-        rod.angle = -1.7;
-        rod.angVel = Math.max(0, rod.angVel);
-      }
+      rod.angle = Math.max(-1.68, Math.min(1.68, rod.angle));
     }
   }
 
@@ -722,67 +760,91 @@ export class FoosballSimulation {
       for (const rod of this.rods) {
         const giantScale = this.effects[rod.team].giant > 0 ? 1.5 : 1.0;
         const pHalfW = TABLE.playerHalfW * giantScale;
-        const footZ = rod.z - Math.sin(rod.angle) * 0.42;
+        const activelyKicking = rod.kickTimer > rod.kickDuration * 0.35; // strike + early follow-through
+        // Right-hand rule: foot Z position matches rendered Three.js rotation.x exactly
+        const footZ = rod.z - Math.sin(rod.angle) * 0.48;
         const dz = ball.z - footZ;
-        if (Math.abs(dz) > r + TABLE.playerHalfL + 0.14) continue;
+        const reachExtra = activelyKicking ? 0.38 : 0.08;
+        if (Math.abs(dz) > r + TABLE.playerHalfL + reachExtra) continue;
+
+        const cdKey = `${ball.id}:${rod.id}`;
+        if (this.hitCooldowns.has(cdKey)) continue;
 
         for (const off of rod.offsets) {
           const px = rod.x + off;
           const dx = ball.x - px;
-          const hitW = pHalfW + r;
-          const hitL = TABLE.playerHalfL + r;
+          const hitW = pHalfW + r + (activelyKicking ? 0.14 : 0);
+          const hitL = TABLE.playerHalfL + r + (activelyKicking ? 0.24 : 0);
           if (Math.abs(dx) < hitW && Math.abs(dz) < hitL) {
-            // Minimum translation separation
             const penX = hitW - Math.abs(dx);
             const penZ = hitL - Math.abs(dz);
-            const dirKick = rod.team === 1 ? -1 : 1;
-            const activelyKicking = rod.kickTimer > 0.04;
+            const attackDirZ = rod.team === 1 ? -1 : 1; // Blue shoots -Z, Red shoots +Z
+            const kickSign = rod.kickDir < 0 ? -1 : 1;
+            const kickDirZ = attackDirZ * kickSign;
 
-            if (penZ <= penX || activelyKicking) {
-              const outZ = dz === 0 ? dirKick : Math.sign(dz);
-              ball.z = footZ + outZ * hitL;
+            if (activelyKicking) {
+              // Place ball cleanly on the struck face to prevent double-hit boomerang
+              ball.z = footZ + kickDirZ * (hitL + 0.05);
+              this.hitCooldowns.set(cdKey, 0.11);
 
-              if (activelyKicking) {
-                const thunder = this.effects[rod.team].thunder > 0;
-                const boost = thunder ? 1.85 : 1.0;
-                const kickSpeed = (16.2 + rod.charge * 9.5) * this.tuning.kickPowerMult * this.tuning.speedMult * boost;
-                const angleOffset = (dx / Math.max(0.1, hitW)) * 0.55;
-                ball.vx = Math.sin(angleOffset) * kickSpeed + rod.vx * 0.35;
-                ball.vz = dirKick * Math.cos(angleOffset) * kickSpeed;
-                ball.vy = thunder ? 3.2 : 1.0 + rod.charge * 1.4;
-                ball.spin = rod.vx * 0.85;
-                ball.lastTeam = rod.team;
-                ball.thunderArmed = thunder;
-                if (thunder) {
-                  this.effects[rod.team].thunder = 0;
-                  this.hitStopTimer = 0.045;
-                  this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
-                }
-                if (this.effects[rod.team].magnet > 0) {
-                  ball.magnetTeam = rod.team;
-                } else {
-                  ball.magnetTeam = 0;
-                }
-                this.surge[rod.team] = Math.min(100, this.surge[rod.team] + 9);
-                this.onEvent({
-                  type: thunder ? 'thunder_kick' : 'player_hit',
-                  x: ball.x,
-                  z: ball.z,
-                  team: rod.team,
-                  speed: kickSpeed,
-                });
-              } else {
-                // Passive deflection / crisp block
-                ball.vz = outZ * Math.max(4.5, Math.abs(ball.vz) * this.tuning.restitution);
-                ball.vx += rod.vx * 0.42 + (dx / Math.max(0.1, hitW)) * 2.1;
-                ball.lastTeam = rod.team;
-                this.onEvent({ type: 'player_hit', x: ball.x, z: ball.z, team: rod.team, speed: Math.hypot(ball.vx, ball.vz) });
+              const thunder = this.effects[rod.team].thunder > 0;
+              const boost = thunder ? 1.8 : 1.0;
+              const powerBase = kickSign < 0 ? 13.5 : 16.5;
+              const kickSpeed =
+                (powerBase + rod.charge * 10.5) *
+                this.tuning.kickPowerMult *
+                this.tuning.speedMult *
+                boost;
+              const angleOffset = Math.max(-0.52, Math.min(0.52, (dx / Math.max(0.1, hitW)) * 0.62));
+              ball.vx = Math.sin(angleOffset) * kickSpeed + rod.vx * 0.3;
+              ball.vz = kickDirZ * Math.cos(angleOffset) * kickSpeed;
+              ball.vy = thunder ? 2.8 : 0.8 + rod.charge * 1.1;
+              ball.spin = rod.vx * 0.72;
+              ball.lastTeam = rod.team;
+              ball.thunderArmed = thunder;
+              if (thunder) {
+                this.effects[rod.team].thunder = 0;
+                this.hitStopTimer = 0.045;
+                this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
               }
+              if (this.effects[rod.team].magnet > 0 && kickSign > 0) {
+                ball.magnetTeam = rod.team;
+              } else {
+                ball.magnetTeam = 0;
+              }
+              this.surge[rod.team] = Math.min(100, this.surge[rod.team] + 9);
+              this.onEvent({
+                type: thunder ? 'thunder_kick' : 'player_hit',
+                x: ball.x,
+                z: ball.z,
+                team: rod.team,
+                speed: kickSpeed,
+              });
+              break;
+            } else if (penZ <= penX) {
+              // Controllable passive block/trap — dampens chaos so players can line up shots
+              const outZ = dz === 0 ? attackDirZ : Math.sign(dz);
+              ball.z = footZ + outZ * hitL;
+              const damped = Math.abs(ball.vz) * Math.min(0.72, this.tuning.restitution * 0.82);
+              ball.vz = outZ * Math.max(3.2, damped);
+              ball.vx = ball.vx * 0.88 + rod.vx * 0.36 + (dx / Math.max(0.1, hitW)) * 1.4;
+              ball.lastTeam = rod.team;
+              this.hitCooldowns.set(cdKey, 0.045);
+              this.onEvent({
+                type: 'player_hit',
+                x: ball.x,
+                z: ball.z,
+                team: rod.team,
+                speed: Math.hypot(ball.vx, ball.vz),
+              });
+              break;
             } else {
               const outX = dx === 0 ? 1 : Math.sign(dx);
               ball.x = px + outX * hitW;
-              ball.vx = outX * Math.max(3.5, Math.abs(ball.vx) * 0.85) + rod.vx * 0.5;
+              ball.vx = outX * Math.max(3.0, Math.abs(ball.vx) * 0.78) + rod.vx * 0.42;
               ball.lastTeam = rod.team;
+              this.hitCooldowns.set(cdKey, 0.045);
+              break;
             }
           }
         }
