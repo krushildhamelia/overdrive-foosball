@@ -1,0 +1,88 @@
+name: Bump Version & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump type'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      build_apk:
+        description: 'Build and attach APK to release'
+        type: boolean
+        default: true
+      release_type:
+        description: 'APK type'
+        type: choice
+        options: [debug, release]
+        default: release
+      release_notes:
+        description: 'Optional release notes summary'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Bump package.json and android version
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          npm version "$BUMP" --no-git-tag-version
+          NEW_VER=$(node -p "require('./package.json').version")
+          if [ -f android/app/build.gradle ]; then
+            CUR_CODE=$(grep -E 'versionCode\s+[0-9]+' android/app/build.gradle | head -n1 | grep -oE '[0-9]+')
+            NEXT_CODE=$((CUR_CODE + 1))
+            sed -i -E "s/versionCode\s+[0-9]+/versionCode ${NEXT_CODE}/" android/app/build.gradle
+            sed -i -E "s/versionName\s+\"[^\"]+\"/versionName \"${NEW_VER}\"/" android/app/build.gradle
+          fi
+          echo "tag=v${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit, tag, and push
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+          NOTES: ${{ inputs.release_notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json android/app/build.gradle || true
+          git commit -m "chore(release): ${TAG}"
+          git tag "${TAG}"
+          git push origin main --follow-tags
+          if [ -n "$NOTES" ]; then
+            gh release create "${TAG}" --title "${TAG}" --notes "$NOTES"
+          else
+            gh release create "${TAG}" --title "${TAG}" --generate-notes
+          fi
+
+  apk:
+    needs: bump
+    if: ${{ inputs.build_apk }}
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      create_release: true
+      tag_name: ${{ needs.bump.outputs.tag_name }}
+      release_type: ${{ inputs.release_type }}
+      enable_admin: false
+    secrets: inherit

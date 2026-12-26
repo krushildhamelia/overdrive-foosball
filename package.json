@@ -1,0 +1,29 @@
+{
+  "name": "overdrive-foosball",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "3D twist-and-powerup foosball game with same-device multi-touch, Wi-Fi LAN multiplayer, and Capacitor Android packaging.",
+  "scripts": {
+    "dev": "VITE_ENABLE_ADMIN=true vite",
+    "dev:release": "VITE_ENABLE_ADMIN=false vite",
+    "build": "VITE_ENABLE_ADMIN=false vite build",
+    "build:release": "VITE_ENABLE_ADMIN=false vite build",
+    "build:admin": "VITE_ENABLE_ADMIN=true vite build",
+    "preview": "vite preview",
+    "lan": "node scripts/lan-server.mjs",
+    "test:physics": "node tests/physics-invariants.mjs",
+    "test:release": "node tests/verify-release-build.mjs",
+    "test": "npm run test:physics && npm run build:release && npm run test:release"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/cli": "^7.4.3",
+    "@capacitor/core": "^7.4.3",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}

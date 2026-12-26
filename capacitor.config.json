@@ -1,0 +1,11 @@
+{
+  "appId": "com.overdrivefoosball.game",
+  "appName": "Overdrive Foosball",
+  "webDir": "dist",
+  "backgroundColor": "#0c1f24",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  }
+}
